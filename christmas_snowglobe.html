@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Merry Christmas · 3D 粒子雪球</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#04060f; }
+  canvas { display:block; }
+  #hint {
+    position:fixed; left:0; right:0; bottom:16px; text-align:center;
+    color:#8fa6c8; font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:1px; opacity:.65; pointer-events:none; user-select:none;
+  }
+  #hint b { color:#dfe9ff; font-weight:600; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint"><b>拖动</b>旋转　·　<b>滚轮</b>缩放　·　<b>空格</b>暂停/继续　·　JavaScript 3D 粒子光栅化</div>
+<script>
+(function () {
+  "use strict";
+  var canvas = document.getElementById("c");
+  var ctx = canvas.getContext("2d", { alpha: false });
+  var W = 0, H = 0, CX = 0, CY = 0, SCALE = 1;
+  var zoom = 1, paused = false;
+  var angY = 0.4, angX = -0.18, spin = 0.0035;
+  var dragging = false, lastX = 0, lastY = 0;
+
+  function resize() {
+    W = canvas.width = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+    CX = W / 2; CY = H / 2 - 10;
+    SCALE = Math.min(W, H) * 0.30;
+    buildStars();
+    buildSnow();
+  }
+
+  // ---------- 3D 点云（世界坐标，雪球半径 = 1）----------
+  var cloud = [];
+  function push(x, y, z, r, g, b, size, alpha) {
+    cloud.push({ x:x, y:y, z:z, r:r, g:g, b:b, s:size, a:alpha });
+  }
+
+  // 球壳：斐波那契球面分布，淡蓝白半透明
+  (function sphereShell() {
+    var N = 1500, GA = Math.PI * (3 - Math.sqrt(5));
+    for (var i = 0; i < N; i++) {
+      var y = 1 - (i / (N - 1)) * 2;
+      var rr = Math.sqrt(Math.max(0, 1 - y * y));
+      var th = GA * i;
+      var x = Math.cos(th) * rr, z = Math.sin(th) * rr;
+      var w = 0.72 + 0.28 * (y * 0.5 + 0.5);
+      push(x, y, z, 150*w|0, 205*w|0, 255*w|0, 0.9, 0.30);
+    }
+  })();
+
+  // 球内积雪地面
+  (function ground() {
+    var N = 260, GA = Math.PI * (3 - Math.sqrt(5));
+    for (var i = 0; i < N; i++) {
+      var y = -0.62 + (i / N) * 0.06;
+      var rr = 0.55 * Math.sqrt(i / N);
+      var th = GA * i;
+      push(Math.cos(th)*rr, y, Math.sin(th)*rr, 235, 245, 255, 1.1, 0.85);
+    }
+  })();
+
+  // 圣诞树：圆锥螺旋 + 彩色装饰灯
+  (function tree() {
+    var N = 1100, GA = Math.PI * (3 - Math.sqrt(5));
+    var lights = [[255,70,80],[255,205,60],[90,200,255],[255,120,220],[120,255,150]];
+    for (var i = 0; i < N; i++) {
+      var t = i / (N - 1);
+      var y = -0.6 + t * 1.12;
+      var rr = 0.46 * (1 - t) * (0.9 + 0.1*Math.sin(t*40));
+      var th = GA * i * 1.7;
+      if (i % 11 === 0) {
+        var c = lights[(i/11|0) % lights.length];
+        push(Math.cos(th)*rr, y, Math.sin(th)*rr, c[0], c[1], c[2], 2.3, 1);
+      } else {
+        var g = 90 + 70 * (0.5 + 0.5*Math.sin(th));
+        push(Math.cos(th)*rr, y, Math.sin(th)*rr, 24, g|0, 52, 1.1, 0.95);
+      }
+    }
+    // 树干
+    for (var j = 0; j < 90; j++) {
+      var a = GA * j, r2 = 0.09 * Math.sqrt(j/90);
+      push(Math.cos(a)*r2, -0.68 - (j%12)*0.01, Math.sin(a)*r2, 120, 78, 44, 1.4, 1);
+    }
+    // 顶部星星
+    for (var k = 0; k < 40; k++) {
+      var a2 = GA*k, r3 = 0.05*Math.sqrt(k/40);
+      push(Math.cos(a2)*r3, 0.62 + 0.02*Math.sin(k), Math.sin(a2)*r3, 255, 225, 90, 2.6, 1);
+    }
+  })();
+
+  // 土星式光环：倾斜圆环上的粒子（绕 Z 轴倾斜）
+  var ring = [];
+  (function makeRing() {
+    var tilt = 0.42, ct = Math.cos(tilt), st = Math.sin(tilt);
+    var bands = [[1.30,1.36],[1.42,1.50],[1.56,1.68]];
+    for (var b = 0; b < bands.length; b++) {
+      var N = 460;
+      for (var i = 0; i < N; i++) {
+        var a = (i / N) * Math.PI * 2;
+        var rr = bands[b][0] + (bands[b][1]-bands[b][0]) * Math.random();
+        var x = Math.cos(a) * rr, zz = Math.sin(a) * rr;
+        var y = x * st;                 // 倾斜
+        var x2 = x * ct;
+        var w = 0.75 + 0.25*Math.sin(a*3+b);
+        ring.push({ x:x2, y:y, z:zz, r:220*w|0, g:230*w|0, b:255*w|0,
+                    s:1.1, a:0.55 });
+      }
+    }
+  })();
+
+  // ---------- 背景星空 ----------
+  var stars = [];
+  function buildStars() {
+    stars = [];
+    var n = Math.min(360, (W*H/4200)|0);
+    for (var i = 0; i < n; i++) {
+      stars.push({ x:Math.random()*W, y:Math.random()*H,
+                   r:Math.random()*1.5+0.3, p:Math.random()*6.28,
+                   sp:0.5+Math.random()*1.5 });
+    }
+  }
+
+  // ---------- 前景飘雪 ----------
+  var snow = [];
+  function buildSnow() {
+    snow = [];
+    var n = Math.min(180, (W/7)|0);
+    for (var i = 0; i < n; i++) {
+      snow.push({ x:Math.random()*W, y:Math.random()*H,
+                  r:Math.random()*2.2+0.6, sp:0.25+Math.random()*0.9,
+                  ph:Math.random()*6.28, sw:0.4+Math.random()*1.1 });
+    }
+  }
+
+  // ---------- 投影与渲染 ----------
+  var cA = 1, sA = 0, cB = 1, sB = 0;
+  function render() {
+    if (!paused) angY += spin;
+    cA = Math.cos(angY); sA = Math.sin(angY);
+    cB = Math.cos(angX); sB = Math.sin(angX);
+
+    // 背景渐变
+    var grd = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(W,H)*0.75);
+    grd.addColorStop(0, "#0b1024"); grd.addColorStop(1, "#03040b");
+    ctx.fillStyle = grd; ctx.fillRect(0, 0, W, H);
+
+    // 星星
+    var tt = performance.now() / 1000;
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      var tw = 0.45 + 0.55 * (0.5 + 0.5*Math.sin(tt*s.sp + s.p));
+      ctx.globalAlpha = tw;
+      ctx.fillStyle = "#cfe0ff";
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 3D 点投影 + 深度排序
+    var list = [], D = 3.4;
+    function collect(arr) {
+      for (var i = 0; i < arr.length; i++) {
+        var p = arr[i];
+        var x1 =  p.x*cA + p.z*sA;
+        var z1 = -p.x*sA + p.z*cA;
+        var y2 =  p.y*cB - z1*sB;
+        var z2 =  p.y*sB + z1*cB;
+        var f = D / (D - z2);
+        list.push({ x:CX + x1*SCALE*zoom*f,
+                    y:CY - y2*SCALE*zoom*f,
+                    z:z2, r:p.r, g:p.g, b:p.b, s:p.s*f, a:p.a });
+      }
+    }
+    collect(cloud); collect(ring);
+    list.sort(function(a,b){ return a.z - b.z; });
+
+    for (var j = 0; j < list.length; j++) {
+      var q = list[j];
+      var lit = Math.max(0.35, Math.min(1, 0.5 + (q.z + 1.8) / 4.4)); // 明暗
+      ctx.globalAlpha = Math.min(1, q.a * lit);
+      ctx.fillStyle = "rgb(" + (q.r*lit|0) + "," + (q.g*lit|0) + "," + (q.b*lit|0) + ")";
+      ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(0.4, q.s), 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 标题
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.shadowColor = "rgba(120,190,255,.85)"; ctx.shadowBlur = 18;
+    ctx.fillStyle = "#eaf3ff";
+    ctx.font = "italic 600 " + Math.max(22, Math.min(W*0.06, 52)) + "px Georgia,serif";
+    ctx.fillText("Merry Christmas", CX, Math.max(52, CY - SCALE*zoom*1.28));
+    ctx.restore();
+
+    // 前景飘雪
+    for (var k = 0; k < snow.length; k++) {
+      var f = snow[k];
+      if (!paused) {
+        f.y += f.sp; f.ph += 0.02;
+        f.x += Math.sin(f.ph) * f.sw * 0.3;
+        if (f.y > H + 4) { f.y = -4; f.x = Math.random()*W; }
+      }
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(render);
+  }
+
+  // ---------- 交互 ----------
+  canvas.addEventListener("mousedown", function(e){ dragging=true; lastX=e.clientX; lastY=e.clientY; });
+  window.addEventListener("mouseup", function(){ dragging=false; });
+  window.addEventListener("mousemove", function(e){
+    if (!dragging) return;
+    angY += (e.clientX - lastX) * 0.008;
+    angX += (e.clientY - lastY) * 0.006;
+    angX = Math.max(-1.3, Math.min(1.3, angX));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener("wheel", function(e){
+    e.preventDefault();
+    zoom = Math.max(0.5, Math.min(2.0, zoom - e.deltaY*0.001));
+  }, { passive:false });
+  window.addEventListener("keydown", function(e){
+    if (e.code === "Space") { e.preventDefault(); paused = !paused; }
+  });
+  window.addEventListener("resize", resize);
+
+  resize();
+  render();
+})();
+</script>
+</body>
+</html>
